@@ -260,6 +260,10 @@
       .announce-bar { font-size: 13.5px; height: 40px; pointer-events: none; }
       .announce-bar-cta { display: none; }
     }
+    @media (max-width: 360px) {
+      .announce-bar { font-size: 12.5px; gap: 6px; padding: 0 10px; }
+      .announce-bar-tag { font-size: 9px; padding: 2px 6px; }
+    }
 
     .hero-icon {
       width: 140px;
@@ -1105,6 +1109,11 @@
 
     /* Mobile */
     @media (max-width: 768px) {
+      /* Keep the page at phone width: no sideways scroll, banner and menu fully visible */
+      .hero-cta, .brew-line { max-width: 100%; }
+      .brew-cmd { white-space: normal; justify-content: center; text-align: center; }
+      .footer-links { flex-wrap: wrap; justify-content: center; gap: 12px 20px; }
+
       .nav-links {
         display: none;
       }
