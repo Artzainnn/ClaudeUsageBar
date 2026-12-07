@@ -208,7 +208,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Appearance preference: "system" (default) tracks the macOS light/dark
         // setting; "dark"/"light" force one (dark was hard-forced in v1.3.2 and
         // users complained about losing light mode). Applied after the popover
-        // exists so both NSApp and the popover get styled.
+        // exists, and to the popover only: Settings follows macOS.
         applyAppearancePreference()
 
         // Re-apply when macOS flips light/dark, so a forced mode that matches
@@ -275,11 +275,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // current macOS setting) so every mode uses the same rendering path:
         // inherited "vibrant" rendering drops ProgressView tints (bars turn
         // accent-blue) and shades colors slightly differently, which made
-        // System and Dark look different. Set on the popover too — it doesn't
-        // reliably restyle from NSApp.appearance alone once created.
-        let appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
-        NSApp.appearance = appearance
-        popover?.appearance = appearance
+        // System and Dark look different. Set on the popover only, not
+        // NSApp: the Settings window always follows the macOS setting.
+        popover?.appearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
     }
 
     func setupKeyboardShortcut() {
@@ -2231,8 +2229,7 @@ private struct MenuBarIconSwatch: View {
 private struct MenuBarIconPreview: View {
     let options: IconOptions
 
-    // Read from the system setting, not the view's color scheme: the window
-    // follows the Popup Appearance preference, but the menu bar doesn't.
+    // Read from the system setting, which is what the menu bar follows.
     @State private var systemIsDark = MenuBarIconPreview.readSystemIsDark()
 
     private static func readSystemIsDark() -> Bool {
