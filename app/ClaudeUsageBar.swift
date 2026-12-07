@@ -574,8 +574,8 @@ struct IconTuning: Equatable {
     static let ringGapKey = "tuning_ring_gap"
     static let sparkWidthKey = "tuning_spark_width"
 
-    static let defaultRingStroke: Double = 2.0
-    static let defaultRingGap: Double = 0.75
+    static let defaultRingStroke: Double = 1.5
+    static let defaultRingGap: Double = 1.0
     static let defaultSparkWidth: Double = 8.75   // points across the centre spark
 
     var ringStroke: Double = defaultRingStroke
