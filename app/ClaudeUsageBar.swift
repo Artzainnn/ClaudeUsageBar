@@ -486,11 +486,12 @@ enum IconLevel {
         }
     }
 
+    /// Matches UsageView.colorForPercentage(_:), the popup's usage bars.
     var color: NSColor {
         switch self {
-        case .good:     return NSColor(red: 0.13, green: 0.77, blue: 0.37, alpha: 1.0) // Green
-        case .low:      return NSColor(red: 1.0, green: 0.8, blue: 0.0, alpha: 1.0)    // Yellow
-        case .critical: return NSColor(red: 1.0, green: 0.23, blue: 0.19, alpha: 1.0)  // Red
+        case .good:     return .systemGreen
+        case .low:      return .systemOrange
+        case .critical: return .systemRed
         }
     }
 
