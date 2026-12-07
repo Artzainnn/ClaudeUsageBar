@@ -170,7 +170,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         if let button = statusItem.button {
             // Create Claude logo as initial icon
-            updateStatusIcon(percentage: 0)
+            updateStatusIcon(session: 0, weekly: 0)
             button.action = #selector(handleClick)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
             button.target = self
@@ -183,6 +183,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Initialize managers
         usageManager = UsageManager(statusItem: statusItem, delegate: self)
         statusManager = StatusManager()
+        // The rings' centre spark shows service status.
+        statusManager.onEffectiveStatusChange = { [weak self] in self?.refreshStatusIcon() }
         updateManager = UpdateManager()
 
         // Create popover
@@ -443,60 +445,282 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func updateStatusIcon(percentage: Int) {
+    /// `session` is nil on plans without a 5-hour limit; the text and spark
+    /// then follow the weekly limit instead.
+    func updateStatusIcon(session: Int?, weekly: Int) {
         guard let button = statusItem.button else { return }
-
-        // Determine color based on percentage
-        let color: NSColor
-        if percentage < 70 {
-            color = NSColor(red: 0.13, green: 0.77, blue: 0.37, alpha: 1.0) // Green
-        } else if percentage < 90 {
-            color = NSColor(red: 1.0, green: 0.8, blue: 0.0, alpha: 1.0) // Yellow
-        } else {
-            color = NSColor(red: 1.0, green: 0.23, blue: 0.19, alpha: 1.0) // Red
-        }
-
-        // Create spark icon with color
-        let sparkIcon = createSparkIcon(color: color)
-
-        // Set image and title
-        button.image = sparkIcon
-        button.title = " \(percentage)%"
+        let options = IconOptions.current()
+        let title = StatusIconRenderer.title(percent: session ?? weekly, options: options)
+        // statusManager is created after the first call (at launch), hence the ?.
+        let indicator = statusManager?.hasFetched == true ? statusManager?.effectiveIndicator : nil
+        button.image = StatusIconRenderer.image(session: session, weekly: weekly,
+                                                status: ServiceStatus(indicator: indicator),
+                                                options: options)
+        button.title = title
+        button.imagePosition = title.isEmpty ? .imageOnly : .imageLeft
     }
 
-    func createSparkIcon(color: NSColor) -> NSImage {
-        let size = NSSize(width: 16, height: 16)
-        let image = NSImage(size: size)
+    /// Re-renders the status item from current usage, e.g. after an
+    /// appearance setting changes.
+    func refreshStatusIcon() {
+        guard let usageManager = usageManager else { return }
+        updateStatusIcon(session: usageManager.hasSession ? usageManager.sessionPercent : nil,
+                         weekly: usageManager.weeklyPercent)
+    }
+}
 
-        image.lockFocus()
+// MARK: - Menu bar icon
 
-        // SVG path: M8 1L9 6L13 3L10 7L15 8L10 9L13 13L9 10L8 15L7 10L3 13L6 9L1 8L6 7L3 3L7 6L8 1Z
+/// Usage level shared by the spark and each ring: same 70/90 thresholds
+/// the icon has always used.
+enum IconLevel {
+    case good, low, critical
+
+    init(percent: Int) {
+        if percent < 70 {
+            self = .good
+        } else if percent < 90 {
+            self = .low
+        } else {
+            self = .critical
+        }
+    }
+
+    var color: NSColor {
+        switch self {
+        case .good:     return NSColor(red: 0.13, green: 0.77, blue: 0.37, alpha: 1.0) // Green
+        case .low:      return NSColor(red: 1.0, green: 0.8, blue: 0.0, alpha: 1.0)    // Yellow
+        case .critical: return NSColor(red: 1.0, green: 0.23, blue: 0.19, alpha: 1.0)  // Red
+        }
+    }
+
+    /// Monochrome spark size, relative to the colored spark. Without colour the
+    /// level has to read from somewhere, so the spark shrinks as it runs out.
+    var monochromeSparkScale: CGFloat {
+        let full: CGFloat = 1.1
+        switch self {
+        case .good:     return full
+        case .low:      return full * 0.8
+        case .critical: return full * 0.6 * 0.9
+        }
+    }
+}
+
+enum IconStyle: String {
+    case spark, rings
+}
+
+/// Claude service status for the rings' centre spark, from the same effective
+/// (tracked-services) indicator as the popup's status dot.
+enum ServiceStatus {
+    case operational, minor, major, critical, unknown
+
+    /// `indicator` is StatusManager.effectiveIndicator; nil before the first fetch.
+    init(indicator: String?) {
+        switch indicator {
+        case "none":     self = .operational
+        case "minor":    self = .minor
+        case "major":    self = .major
+        case "critical": self = .critical
+        default:         self = .unknown
+        }
+    }
+
+    /// Matches UsageView.statusColor(for:), the popup's dot, except that all-clear
+    /// is the menu bar's own foreground: only problems should draw the eye.
+    /// `darkBar` forces that foreground for the Settings preview, whose swatches
+    /// mimic a menu bar other than the one the window draws in; nil resolves
+    /// against the drawing appearance (the real menu bar).
+    func color(darkBar: Bool? = nil) -> NSColor {
+        switch self {
+        case .operational:
+            if let darkBar = darkBar { return darkBar ? .white : .black }
+            return Self.menuBarForeground
+        case .minor:       return .systemYellow
+        case .major:       return .systemOrange
+        case .critical:    return .systemRed
+        case .unknown:     return .systemGray
+        }
+    }
+
+    // Resolved while the image draws; the drawing handler re-runs when the
+    // menu bar's appearance changes, so it follows like a template would.
+    private static let menuBarForeground = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .white : .black
+    }
+
+    /// Monochrome has no hue to spend, so the spark fades as service degrades.
+    var monochromeOpacity: CGFloat {
+        switch self {
+        case .operational:   return 1.0
+        case .minor, .major: return 0.5
+        case .critical:      return 0.2
+        case .unknown:       return 0
+        }
+    }
+}
+
+// Rings geometry. Developers can adjust it live from hidden "Tune Rings"
+// sliders in Settings → Appearance, revealed by option-clicking the Appearance
+// tab, or with:
+//     defaults write com.claude.usagebar developer_tune_rings -bool YES
+// Stored slider values always apply. Once they differ from the defaults the
+// sliders stay visible, so a customized icon is never left with no visible
+// way back; Reset returns to the defaults, after which Hide works.
+struct IconTuning: Equatable {
+    static let developerEnabledKey = "developer_tune_rings"
+    static let ringStrokeKey = "tuning_ring_stroke"
+    static let ringGapKey = "tuning_ring_gap"
+    static let sparkWidthKey = "tuning_spark_width"
+
+    static let defaultRingStroke: Double = 2.0
+    static let defaultRingGap: Double = 0.75
+    static let defaultSparkWidth: Double = 8.75   // points across the centre spark
+
+    var ringStroke: Double = defaultRingStroke
+    var ringGap: Double = defaultRingGap
+    var sparkWidth: Double = defaultSparkWidth
+
+    var isCustomized: Bool { self != IconTuning() }
+
+    static func current(_ defaults: UserDefaults = .standard) -> IconTuning {
+        IconTuning(
+            ringStroke: defaults.object(forKey: ringStrokeKey) as? Double ?? defaultRingStroke,
+            ringGap: defaults.object(forKey: ringGapKey) as? Double ?? defaultRingGap,
+            sparkWidth: defaults.object(forKey: sparkWidthKey) as? Double ?? defaultSparkWidth
+        )
+    }
+}
+
+/// Menu bar icon settings (Settings → Appearance).
+struct IconOptions {
+    static let showPercentageKey = "icon_show_percentage"
+    static let monochromeKey = "icon_monochrome"
+    static let styleKey = "icon_style"
+
+    var showPercentage: Bool
+    var monochrome: Bool
+    var style: IconStyle
+    var tuning = IconTuning()
+
+    static func current(_ defaults: UserDefaults = .standard) -> IconOptions {
+        IconOptions(
+            // On unless switched off: an upgrade shouldn't hide the number.
+            showPercentage: defaults.object(forKey: showPercentageKey) as? Bool ?? true,
+            monochrome: defaults.bool(forKey: monochromeKey),
+            style: IconStyle(rawValue: defaults.string(forKey: styleKey) ?? "") ?? .spark,
+            tuning: IconTuning.current(defaults)
+        )
+    }
+}
+
+/// Draws the status item's icon and title. Pure, so the Appearance preview
+/// renders exactly what the menu bar shows.
+enum StatusIconRenderer {
+    // Fixed canvas in every style and state, so the title never shifts when
+    // the spark scales or the style changes.
+    static let canvas = NSSize(width: 18, height: 18)
+
+    static func title(percent: Int, options: IconOptions) -> String {
+        options.showPercentage ? " \(max(0, min(100, percent)))%" : ""
+    }
+
+    /// `status` only affects the rings' centre spark. `darkBar` is for the
+    /// Settings preview; see ServiceStatus.color(darkBar:).
+    static func image(session: Int?, weekly: Int, status: ServiceStatus,
+                      options: IconOptions, darkBar: Bool? = nil) -> NSImage {
+        // Template images keep alpha, so the monochrome fade survives tinting.
+        let sparkColor = options.monochrome
+            ? NSColor.black.withAlphaComponent(status.monochromeOpacity)
+            : status.color(darkBar: darkBar)
+        let image = NSImage(size: canvas, flipped: false) { rect in
+            switch options.style {
+            case .spark:
+                drawSpark(in: rect, percent: session ?? weekly, monochrome: options.monochrome)
+            case .rings:
+                // Outside in: session, then weekly. Plans without a session
+                // limit get the weekly ring alone, in the outer slot.
+                let values = [session, weekly].compactMap { $0 }
+                drawRings(in: rect, percents: values, monochrome: options.monochrome,
+                          lineWidth: CGFloat(options.tuning.ringStroke),
+                          gap: CGFloat(options.tuning.ringGap))
+                // Small spark in the middle, a fixed size: the rings carry
+                // usage, so the spark carries Claude's service status. Width 0
+                // means no spark.
+                if options.tuning.sparkWidth > 0 {
+                    drawSpark(in: rect, percent: session ?? weekly, monochrome: options.monochrome,
+                              scale: CGFloat(options.tuning.sparkWidth) / sparkDesignWidth,
+                              color: sparkColor)
+                }
+            }
+            return true
+        }
+        // Template images are tinted by the menu bar (white on dark, black on
+        // light), so monochrome stays legible over any wallpaper.
+        image.isTemplate = options.monochrome
+        return image
+    }
+
+    /// Width of the spark design's points (x 1...15) at scale 1.
+    private static let sparkDesignWidth: CGFloat = 14
+
+    /// `scale` overrides the level-based size, relative to the 16pt design;
+    /// `color` overrides the level color (or black, in monochrome).
+    private static func drawSpark(in rect: NSRect, percent: Int, monochrome: Bool,
+                                  scale fixedScale: CGFloat? = nil, color fixedColor: NSColor? = nil) {
+        let level = IconLevel(percent: percent)
+
+        // 16pt design from the original SVG:
+        // M8 1L9 6L13 3L10 7L15 8L10 9L13 13L9 10L8 15L7 10L3 13L6 9L1 8L6 7L3 3L7 6L8 1Z
+        let points: [(CGFloat, CGFloat)] = [
+            (8, 1), (9, 6), (13, 3), (10, 7), (15, 8), (10, 9), (13, 13), (9, 10),
+            (8, 15), (7, 10), (3, 13), (6, 9), (1, 8), (6, 7), (3, 3), (7, 6)
+        ]
+        // Centre the 16pt design on the canvas, scaled about its middle.
+        let scale = fixedScale ?? (monochrome ? level.monochromeSparkScale : 1.0)
+        func place(_ point: (CGFloat, CGFloat)) -> NSPoint {
+            NSPoint(x: rect.midX + (point.0 - 8) * scale, y: rect.midY + (point.1 - 8) * scale)
+        }
         let path = NSBezierPath()
-        path.move(to: NSPoint(x: 8, y: 1))
-        path.line(to: NSPoint(x: 9, y: 6))
-        path.line(to: NSPoint(x: 13, y: 3))
-        path.line(to: NSPoint(x: 10, y: 7))
-        path.line(to: NSPoint(x: 15, y: 8))
-        path.line(to: NSPoint(x: 10, y: 9))
-        path.line(to: NSPoint(x: 13, y: 13))
-        path.line(to: NSPoint(x: 9, y: 10))
-        path.line(to: NSPoint(x: 8, y: 15))
-        path.line(to: NSPoint(x: 7, y: 10))
-        path.line(to: NSPoint(x: 3, y: 13))
-        path.line(to: NSPoint(x: 6, y: 9))
-        path.line(to: NSPoint(x: 1, y: 8))
-        path.line(to: NSPoint(x: 6, y: 7))
-        path.line(to: NSPoint(x: 3, y: 3))
-        path.line(to: NSPoint(x: 7, y: 6))
+        path.move(to: place(points[0]))
+        for point in points.dropFirst() {
+            path.line(to: place(point))
+        }
         path.close()
 
-        color.setFill()
+        (fixedColor ?? (monochrome ? NSColor.black : level.color)).setFill()
         path.fill()
+    }
 
-        image.unlockFocus()
-        image.isTemplate = false
+    private static func drawRings(in rect: NSRect, percents: [Int], monochrome: Bool,
+                                  lineWidth: CGFloat, gap: CGFloat) {
+        let center = NSPoint(x: rect.midX, y: rect.midY)
+        var radius = min(rect.width, rect.height) / 2 - lineWidth / 2
 
-        return image
+        for percent in percents {
+            let color = monochrome ? NSColor.black : IconLevel(percent: percent).color
+
+            // 10% track behind the ring.
+            let track = NSBezierPath()
+            track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
+            track.lineWidth = lineWidth
+            color.withAlphaComponent(0.1).setStroke()
+            track.stroke()
+
+            // Fill clockwise from 12 o'clock, like the Fitness rings.
+            let fraction = CGFloat(max(0, min(100, percent))) / 100
+            if fraction > 0 {
+                let arc = NSBezierPath()
+                arc.appendArc(withCenter: center, radius: radius,
+                              startAngle: 90, endAngle: 90 - 360 * fraction, clockwise: true)
+                arc.lineWidth = lineWidth
+                arc.lineCapStyle = .round
+                color.setStroke()
+                arc.stroke()
+            }
+
+            radius -= lineWidth + gap
+        }
     }
 }
 
@@ -703,7 +927,7 @@ class UsageManager: ObservableObject {
         UserDefaults.standard.set(0, forKey: "last_notified_threshold")
 
         // Update status bar to show 0%
-        delegate?.updateStatusIcon(percentage: 0)
+        delegate?.updateStatusIcon(session: 0, weekly: 0)
 
         NSLog("ClaudeUsage: Cookie cleared, data reset")
     }
@@ -1094,14 +1318,15 @@ class UsageManager: ObservableObject {
         }
     }
 
+    var sessionPercent: Int { Int((Double(sessionUsage) / Double(sessionLimit)) * 100) }
+    var weeklyPercent: Int { Int((Double(weeklyUsage) / Double(weeklyLimit)) * 100) }
+
     func updateStatusBar() {
         // Plans without a 5-hour limit follow the weekly limit instead.
-        let percent = hasSession
-            ? Int((Double(sessionUsage) / Double(sessionLimit)) * 100)
-            : Int((Double(weeklyUsage) / Double(weeklyLimit)) * 100)
+        let percent = hasSession ? sessionPercent : weeklyPercent
 
-        // Update the icon color
-        delegate?.updateStatusIcon(percentage: percent)
+        // Update the icon
+        delegate?.updateStatusIcon(session: hasSession ? sessionPercent : nil, weekly: weeklyPercent)
 
         // Check for notification thresholds
         checkNotificationThresholds(percentage: percent)
@@ -1248,6 +1473,8 @@ class StatusManager: ObservableObject {
     @Published var selectedComponentIds: Set<String> = defaultTrackedComponentIdSet
     @Published var lastUpdated: Date?
     @Published var hasFetched: Bool = false
+    /// Called on the main queue after a fetch or a tracked-services change.
+    var onEffectiveStatusChange: (() -> Void)?
 
     // Canonical URL (status.anthropic.com 302-redirects here)
     private let endpoint = URL(string: "https://status.claude.com/api/v2/summary.json")!
@@ -1267,6 +1494,7 @@ class StatusManager: ObservableObject {
             selectedComponentIds.insert(id)
         }
         UserDefaults.standard.set(Array(selectedComponentIds), forKey: "tracked_component_ids")
+        onEffectiveStatusChange?()
     }
 
     func isTracked(_ id: String) -> Bool {
@@ -1385,6 +1613,7 @@ class StatusManager: ObservableObject {
             }
             self.lastUpdated = Date()
             self.hasFetched = true
+            self.onEffectiveStatusChange?()
 
             // Notify on transitions of EFFECTIVE (filtered) indicator
             let effective = self.effectiveIndicator
@@ -1944,13 +2173,209 @@ struct StatusAlertsSettingsView: View {
     }
 }
 
+/// The status item as it would look on a menu bar of the given brightness.
+private struct MenuBarIconSwatch: View {
+    let session: Int
+    let weekly: Int
+    let status: ServiceStatus
+    let options: IconOptions
+    let darkBar: Bool
+
+    var body: some View {
+        let foreground: Color = darkBar ? .white : .black
+        HStack(spacing: 0) {
+            let image = StatusIconRenderer.image(session: session, weekly: weekly, status: status,
+                                                 options: options, darkBar: darkBar)
+            // Template images are tinted by the real menu bar; tint by hand here.
+            if options.monochrome {
+                Image(nsImage: image).renderingMode(.template).foregroundColor(foreground)
+            } else {
+                Image(nsImage: image)
+            }
+            let title = StatusIconRenderer.title(percent: session, options: options)
+            if !title.isEmpty {
+                Text(title)
+                    .font(Font(NSFont.menuBarFont(ofSize: 0)))
+                    .foregroundColor(foreground)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 24)
+        .background(
+            RoundedRectangle(cornerRadius: 5)
+                .fill(darkBar ? Color(white: 0.16) : Color(white: 0.92))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
+        )
+    }
+}
+
+/// Live preview of the menu bar icon in three usage states, on a menu bar
+/// matching the current macOS light/dark setting.
+private struct MenuBarIconPreview: View {
+    let options: IconOptions
+
+    // Read from the system setting, not the view's color scheme: the window
+    // follows the Popup Appearance preference, but the menu bar doesn't.
+    @State private var systemIsDark = MenuBarIconPreview.readSystemIsDark()
+
+    private static func readSystemIsDark() -> Bool {
+        UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
+    }
+
+    private let samples: [(label: String, session: Int, weekly: Int)] = [
+        ("Topped up", 15, 10),
+        ("Low", 78, 60),
+        // Just over the 90% red threshold rather than nearer 100%: the round
+        // caps close up a smaller gap, and the rings then read as full circles.
+        ("Very low", 91, 90)
+    ]
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ForEach(samples, id: \.label) { sample in
+                VStack(spacing: 6) {
+                    // Always all-clear: the preview is about usage, not service status.
+                    MenuBarIconSwatch(session: sample.session, weekly: sample.weekly,
+                                      status: .operational, options: options,
+                                      darkBar: systemIsDark)
+                    Text(sample.label)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .task {
+            let themeChanged = Notification.Name("AppleInterfaceThemeChangedNotification")
+            for await _ in DistributedNotificationCenter.default.notifications(named: themeChanged) {
+                // The defaults key can lag the notification; re-read a tick later.
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                systemIsDark = Self.readSystemIsDark()
+            }
+        }
+    }
+}
+
 struct AppearanceSettingsView: View {
+    @ObservedObject var usageManager: UsageManager
     @AppStorage("appearance_mode") private var appearanceMode: String = "system"
+    @AppStorage(IconOptions.styleKey) private var iconStyle: String = IconStyle.spark.rawValue
+    @AppStorage(IconOptions.monochromeKey) private var monochrome: Bool = false
+    @AppStorage(IconOptions.showPercentageKey) private var showPercentage: Bool = true
+    // Developer-only rings tuning; see IconTuning.
+    @AppStorage(IconTuning.developerEnabledKey) private var tuneRingsEnabled: Bool = false
+    @AppStorage(IconTuning.ringStrokeKey) private var ringStroke: Double = IconTuning.defaultRingStroke
+    @AppStorage(IconTuning.ringGapKey) private var ringGap: Double = IconTuning.defaultRingGap
+    @AppStorage(IconTuning.sparkWidthKey) private var sparkWidth: Double = IconTuning.defaultSparkWidth
+
+    private var iconOptions: IconOptions {
+        IconOptions(showPercentage: showPercentage,
+                    monochrome: monochrome,
+                    style: IconStyle(rawValue: iconStyle) ?? .spark,
+                    tuning: tuning)
+    }
+
+    private var tuning: IconTuning {
+        IconTuning(ringStroke: ringStroke, ringGap: ringGap, sparkWidth: sparkWidth)
+    }
+
+    // Revealed by option-click, and kept visible while customized; see IconTuning.
+    private var showsTuning: Bool { tuneRingsEnabled || tuning.isCustomized }
+
+    // One developer tuning slider with its label and value readout.
+    private func tuningSlider(_ label: String, value: Binding<Double>,
+                              in range: ClosedRange<Double>) -> some View {
+        HStack(spacing: 8) {
+            Text(label)
+                .font(.caption)
+                .frame(width: 44, alignment: .leading)
+            Slider(value: value, in: range, step: 0.25)
+                .onChange(of: value.wrappedValue) { _ in refreshStatusIcon() }
+            Text(String(format: "%.2f pt", value.wrappedValue))
+                .font(.system(.caption, design: .monospaced))
+                .frame(width: 56, alignment: .trailing)
+        }
+    }
+
+    private func refreshStatusIcon() {
+        (NSApplication.shared.delegate as? AppDelegate)?.refreshStatusIcon()
+    }
 
     var body: some View {
         SettingsPane {
-            SettingsRow(label: "Appearance") {
-                Picker("Appearance", selection: $appearanceMode) {
+            MenuBarIconPreview(options: iconOptions)
+
+            SettingsRow(label: "Color") {
+                Picker("Color", selection: $monochrome) {
+                    Text("Color").tag(false)
+                    Text("Monochrome").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .onChange(of: monochrome) { _ in refreshStatusIcon() }
+            }
+
+            SettingsRow(label: "Menu Bar Icon") {
+                Picker("Menu Bar Icon", selection: $iconStyle) {
+                    Text("Spark").tag(IconStyle.spark.rawValue)
+                    Text("Rings").tag(IconStyle.rings.rawValue)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                .onChange(of: iconStyle) { _ in refreshStatusIcon() }
+                // Both captions are always laid out, so the pane keeps its
+                // height when the caption hides (colored spark has none).
+                let isRings = iconOptions.style == .rings
+                ZStack(alignment: .topLeading) {
+                    SettingsCaption("Outer ring is the session limit, inner is the weekly limit.")
+                        .opacity(isRings ? 1 : 0)
+                    SettingsCaption("In monochrome, the spark shrinks as you approach your limit")
+                        .opacity(!isRings && monochrome ? 1 : 0)
+                }
+            }
+
+            if showsTuning && iconOptions.style == .rings {
+                SettingsRow(label: "Tune Rings") {
+                    tuningSlider("Stroke", value: $ringStroke, in: 0.5...4)
+                    tuningSlider("Gap", value: $ringGap, in: 0...3)
+                    tuningSlider("Spark", value: $sparkWidth, in: 0...12)   // 0 = no spark
+                    HStack(spacing: 8) {
+                        Button("Reset") {
+                            ringStroke = IconTuning.defaultRingStroke
+                            ringGap = IconTuning.defaultRingGap
+                            sparkWidth = IconTuning.defaultSparkWidth
+                        }
+                        // Customized values keep the sliders on screen, so
+                        // hiding needs a Reset first.
+                        Button("Hide") {
+                            tuneRingsEnabled = false
+                        }
+                        .disabled(tuning.isCustomized)
+                    }
+                    .padding(.top, 2)
+                    SettingsCaption(tuning.isCustomized
+                                    ? "Reset to the defaults to hide these"
+                                    : "Option-click Appearance to show these again")
+                }
+            }
+
+            SettingsRow(label: "Percentage") {
+                // The number follows the weekly limit on plans with no 5-hour
+                // session (see UsageManager.updateStatusBar). Until the first
+                // fetch the plan is unknown, so assume the common session case.
+                Toggle(usageManager.hasFetchedData && !usageManager.hasSession
+                           ? "Show percentage of weekly limit used"
+                           : "Show percentage of session used",
+                       isOn: $showPercentage)
+                    .onChange(of: showPercentage) { _ in refreshStatusIcon() }
+            }
+
+            SettingsRow(label: "Popup Appearance") {
+                Picker("Popup Appearance", selection: $appearanceMode) {
                     Text("System (match macOS setting)").tag("system")
                     Text("Dark").tag("dark")
                     Text("Light").tag("light")
@@ -2073,6 +2498,13 @@ enum SettingsTab: Int {
 private final class SettingsTabViewController: NSTabViewController {
     override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
         super.tabView(tabView, didSelect: tabViewItem)
+        // Option-click on Appearance reveals the developer rings tuning
+        // (switched back off from its own Hide button).
+        if selectedTabViewItemIndex == SettingsTab.appearance.rawValue,
+           NSEvent.modifierFlags.contains(.option) {
+            UserDefaults.standard.set(true, forKey: IconTuning.developerEnabledKey)
+            (NSApplication.shared.delegate as? AppDelegate)?.refreshStatusIcon()
+        }
         fitWindowToSelectedTab(animated: true)
     }
 
@@ -2114,7 +2546,7 @@ final class SettingsWindowController: NSWindowController {
                                      label: "Session Cookie", symbol: "key"))
         tabs.addTabViewItem(Self.tab(StatusAlertsSettingsView(statusManager: statusManager),
                                      label: "Status Alerts", symbol: "exclamationmark.triangle"))
-        tabs.addTabViewItem(Self.tab(AppearanceSettingsView(),
+        tabs.addTabViewItem(Self.tab(AppearanceSettingsView(usageManager: usageManager),
                                      label: "Appearance", symbol: "paintpalette"))
 
         let window = NSWindow(contentViewController: tabs)
