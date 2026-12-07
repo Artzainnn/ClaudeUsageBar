@@ -2364,7 +2364,7 @@ struct AppearanceSettingsView: View {
                 ZStack(alignment: .topLeading) {
                     SettingsCaption("Outer ring is the session limit, inner is the weekly limit.")
                         .opacity(isRings ? 1 : 0)
-                    SettingsCaption("In monochrome, the spark shrinks as you approach your limit")
+                    SettingsCaption("The spark shrinks as you approach your limit.")
                         .opacity(!isRings && monochrome ? 1 : 0)
                 }
             }
