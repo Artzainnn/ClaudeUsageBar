@@ -2041,6 +2041,18 @@ private struct SettingsRow<Content: View>: View {
     }
 }
 
+private extension View {
+    /// Stretches a segmented picker across its settings row, to the right
+    /// margin. Needs macOS 26; earlier, the picker keeps its label width.
+    @ViewBuilder func settingsRowWidth() -> some View {
+        if #available(macOS 26.0, *) {
+            frame(maxWidth: .infinity).buttonSizing(.flexible)
+        } else {
+            self
+        }
+    }
+}
+
 /// Help text under a settings control.
 private struct SettingsCaption: View {
     let text: String
@@ -2335,7 +2347,7 @@ struct AppearanceSettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .fixedSize()
+                .settingsRowWidth()
                 .onChange(of: monochrome) { _ in refreshStatusIcon() }
             }
 
@@ -2346,7 +2358,7 @@ struct AppearanceSettingsView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .fixedSize()
+                .settingsRowWidth()
                 .onChange(of: iconStyle) { _ in refreshStatusIcon() }
                 // Both captions are always laid out, so the pane keeps its
                 // height when the caption hides (colored spark has none).
