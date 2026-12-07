@@ -2213,7 +2213,8 @@ private struct MenuBarIconSwatch: View {
 }
 
 /// Live preview of the menu bar icon in three usage states, on a menu bar
-/// matching the current macOS light/dark setting.
+/// matching the current macOS light/dark setting. Rings adds a second row
+/// showing the centre spark's service status states.
 private struct MenuBarIconPreview: View {
     let options: IconOptions
 
@@ -2225,26 +2226,45 @@ private struct MenuBarIconPreview: View {
         UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark"
     }
 
-    private let samples: [(label: String, session: Int, weekly: Int)] = [
-        ("Topped up", 15, 10),
-        ("Low", 78, 60),
+    private typealias Sample = (label: String, session: Int, weekly: Int, status: ServiceStatus)
+
+    // Usage states, all clear: this row is about usage, not service status.
+    private let usageSamples: [Sample] = [
+        ("Topped up", 15, 10, .operational),
+        ("Low", 78, 60, .operational),
         // Just over the 90% red threshold rather than nearer 100%: the round
         // caps close up a smaller gap, and the rings then read as full circles.
-        ("Very low", 91, 90)
+        ("Very low", 91, 90, .operational)
     ]
 
-    var body: some View {
+    // Service status states at a fixed low usage, so only the spark changes.
+    private let statusSamples: [Sample] = [
+        ("Claude up", 15, 10, .operational),
+        ("Degraded", 15, 10, .minor),
+        ("Outage", 15, 10, .critical)
+    ]
+
+    private func row(_ samples: [Sample]) -> some View {
         HStack(spacing: 12) {
             ForEach(samples, id: \.label) { sample in
                 VStack(spacing: 6) {
-                    // Always all-clear: the preview is about usage, not service status.
                     MenuBarIconSwatch(session: sample.session, weekly: sample.weekly,
-                                      status: .operational, options: options,
+                                      status: sample.status, options: options,
                                       darkBar: systemIsDark)
                     Text(sample.label)
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            row(usageSamples)
+            // Only the rings' centre spark shows service status.
+            if options.style == .rings {
+                row(statusSamples)
             }
         }
         .task {
@@ -2520,8 +2540,16 @@ private final class SettingsTabViewController: NSTabViewController {
     func fitWindowToSelectedTab(animated: Bool) {
         guard let window = view.window,
               let contentView = window.contentView,
-              let tabContent = tabView.selectedTabViewItem?.view else { return }
-        let target = tabContent.fittingSize
+              let item = tabView.selectedTabViewItem,
+              let tabContent = item.view else { return }
+        // Prefer the size SwiftUI publishes: the hosting view's fittingSize is
+        // held to its current frame by the tab view, so when the content grows
+        // (e.g. the rings tuning sliders appear) it can report the old height,
+        // leaving the content centred and clipped at the top and bottom.
+        var target = item.viewController?.preferredContentSize ?? .zero
+        if target.width <= 0 || target.height <= 0 {
+            target = tabContent.fittingSize
+        }
         let delta = NSSize(width: target.width - contentView.frame.width,
                            height: target.height - contentView.frame.height)
         guard delta != .zero else { return }
@@ -2529,6 +2557,11 @@ private final class SettingsTabViewController: NSTabViewController {
         frame.size.width += delta.width
         frame.size.height += delta.height
         frame.origin.y -= delta.height
+        // Keep the top edge in place, unless growing would push the bottom off
+        // screen; then slide the window up, but never above the menu bar.
+        if let visible = window.screen?.visibleFrame, frame.minY < visible.minY {
+            frame.origin.y = min(visible.minY, visible.maxY - frame.height)
+        }
         window.setFrame(frame, display: true, animate: animated && window.isVisible)
     }
 }
