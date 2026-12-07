@@ -2340,8 +2340,8 @@ struct AppearanceSettingsView: View {
         SettingsPane {
             MenuBarIconPreview(options: iconOptions)
 
-            SettingsRow(label: "Color") {
-                Picker("Color", selection: $monochrome) {
+            SettingsRow(label: "Palette") {
+                Picker("Palette", selection: $monochrome) {
                     Text("Color").tag(false)
                     Text("Monochrome").tag(true)
                 }
