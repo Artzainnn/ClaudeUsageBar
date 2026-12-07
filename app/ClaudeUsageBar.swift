@@ -568,14 +568,17 @@ enum ServiceStatus {
 // way back; Reset returns to the defaults, after which Hide works.
 struct IconTuning: Equatable {
     static let developerEnabledKey = "developer_tune_rings"
+    static let ringRadiusKey = "tuning_ring_radius"
     static let ringStrokeKey = "tuning_ring_stroke"
     static let ringGapKey = "tuning_ring_gap"
     static let sparkWidthKey = "tuning_spark_width"
 
+    static let defaultRingRadius: Double = 9.0    // outer edge of the outer ring; half the canvas
     static let defaultRingStroke: Double = 1.5
     static let defaultRingGap: Double = 1.0
     static let defaultSparkWidth: Double = 8.75   // points across the centre spark
 
+    var ringRadius: Double = defaultRingRadius
     var ringStroke: Double = defaultRingStroke
     var ringGap: Double = defaultRingGap
     var sparkWidth: Double = defaultSparkWidth
@@ -584,6 +587,7 @@ struct IconTuning: Equatable {
 
     static func current(_ defaults: UserDefaults = .standard) -> IconTuning {
         IconTuning(
+            ringRadius: defaults.object(forKey: ringRadiusKey) as? Double ?? defaultRingRadius,
             ringStroke: defaults.object(forKey: ringStrokeKey) as? Double ?? defaultRingStroke,
             ringGap: defaults.object(forKey: ringGapKey) as? Double ?? defaultRingGap,
             sparkWidth: defaults.object(forKey: sparkWidthKey) as? Double ?? defaultSparkWidth
@@ -641,6 +645,7 @@ enum StatusIconRenderer {
                 // limit get the weekly ring alone, in the outer slot.
                 let values = [session, weekly].compactMap { $0 }
                 drawRings(in: rect, percents: values, monochrome: options.monochrome,
+                          radius: CGFloat(options.tuning.ringRadius),
                           lineWidth: CGFloat(options.tuning.ringStroke),
                           gap: CGFloat(options.tuning.ringGap))
                 // Small spark in the middle, a fixed size: the rings carry
@@ -691,10 +696,11 @@ enum StatusIconRenderer {
         path.fill()
     }
 
+    /// `outerRadius` is the outer ring's outer edge, capped at the canvas edge.
     private static func drawRings(in rect: NSRect, percents: [Int], monochrome: Bool,
-                                  lineWidth: CGFloat, gap: CGFloat) {
+                                  radius outerRadius: CGFloat, lineWidth: CGFloat, gap: CGFloat) {
         let center = NSPoint(x: rect.midX, y: rect.midY)
-        var radius = min(rect.width, rect.height) / 2 - lineWidth / 2
+        var radius = min(outerRadius, min(rect.width, rect.height) / 2) - lineWidth / 2
 
         for percent in percents {
             let color = monochrome ? NSColor.black : IconLevel(percent: percent).color
@@ -2295,6 +2301,7 @@ struct AppearanceSettingsView: View {
     @AppStorage(IconOptions.showPercentageKey) private var showPercentage: Bool = true
     // Developer-only rings tuning; see IconTuning.
     @AppStorage(IconTuning.developerEnabledKey) private var tuneRingsEnabled: Bool = false
+    @AppStorage(IconTuning.ringRadiusKey) private var ringRadius: Double = IconTuning.defaultRingRadius
     @AppStorage(IconTuning.ringStrokeKey) private var ringStroke: Double = IconTuning.defaultRingStroke
     @AppStorage(IconTuning.ringGapKey) private var ringGap: Double = IconTuning.defaultRingGap
     @AppStorage(IconTuning.sparkWidthKey) private var sparkWidth: Double = IconTuning.defaultSparkWidth
@@ -2307,7 +2314,7 @@ struct AppearanceSettingsView: View {
     }
 
     private var tuning: IconTuning {
-        IconTuning(ringStroke: ringStroke, ringGap: ringGap, sparkWidth: sparkWidth)
+        IconTuning(ringRadius: ringRadius, ringStroke: ringStroke, ringGap: ringGap, sparkWidth: sparkWidth)
     }
 
     // Revealed by option-click, and kept visible while customized; see IconTuning.
@@ -2371,11 +2378,13 @@ struct AppearanceSettingsView: View {
 
             if showsTuning && iconOptions.style == .rings {
                 SettingsRow(label: "Tune Rings") {
+                    tuningSlider("Radius", value: $ringRadius, in: 4...9)   // 9 = canvas edge
                     tuningSlider("Stroke", value: $ringStroke, in: 0.5...4)
                     tuningSlider("Gap", value: $ringGap, in: 0...3)
                     tuningSlider("Spark", value: $sparkWidth, in: 0...12)   // 0 = no spark
                     HStack(spacing: 8) {
                         Button("Reset") {
+                            ringRadius = IconTuning.defaultRingRadius
                             ringStroke = IconTuning.defaultRingStroke
                             ringGap = IconTuning.defaultRingGap
                             sparkWidth = IconTuning.defaultSparkWidth
