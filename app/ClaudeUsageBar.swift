@@ -2043,10 +2043,13 @@ private struct ContentHeightKey: PreferenceKey {
 /// controls stacked to its right (as in Safari's or Mail's settings).
 private struct SettingsRow<Content: View>: View {
     let label: String
+    /// Controls line up on the label's baseline; `.center` suits non-text
+    /// content, such as the icon previews.
+    var alignment: VerticalAlignment = .firstTextBaseline
     @ViewBuilder let content: Content
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: alignment, spacing: 8) {
             Text(label + ":")
                 .frame(width: 130, alignment: .trailing)
             VStack(alignment: .leading, spacing: 4) {
@@ -2230,14 +2233,6 @@ private struct MenuBarIconSwatch: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 24)
-        .background(
-            RoundedRectangle(cornerRadius: 5)
-                .fill(darkBar ? Color(white: 0.16) : Color(white: 0.92))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 5)
-                .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5)
-        )
     }
 }
 
@@ -2288,11 +2283,15 @@ private struct MenuBarIconPreview: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            row(usageSamples)
+        VStack(alignment: .leading, spacing: 12) {
+            SettingsRow(label: "Usage", alignment: .center) {
+                row(usageSamples)
+            }
             // Only the rings' centre spark shows service status.
             if options.style == .rings {
-                row(statusSamples)
+                SettingsRow(label: "Claude Status", alignment: .center) {
+                    row(statusSamples)
+                }
             }
         }
         .task {
@@ -2354,6 +2353,8 @@ struct AppearanceSettingsView: View {
     var body: some View {
         SettingsPane {
             MenuBarIconPreview(options: iconOptions)
+
+            Divider()
 
             SettingsRow(label: "Palette") {
                 Picker("Palette", selection: $monochrome) {
