@@ -636,6 +636,11 @@ enum StatusIconRenderer {
         let sparkColor = options.monochrome
             ? NSColor.black.withAlphaComponent(status.monochromeOpacity)
             : status.color(darkBar: darkBar)
+        // Ring tracks use the menu bar's foreground (black in monochrome, which
+        // the template tint then resolves the same way).
+        let trackColor = options.monochrome
+            ? NSColor.black
+            : ServiceStatus.operational.color(darkBar: darkBar)
         let image = NSImage(size: canvas, flipped: false) { rect in
             switch options.style {
             case .spark:
@@ -645,6 +650,7 @@ enum StatusIconRenderer {
                 // limit get the weekly ring alone, in the outer slot.
                 let values = [session, weekly].compactMap { $0 }
                 drawRings(in: rect, percents: values, monochrome: options.monochrome,
+                          trackColor: trackColor,
                           radius: CGFloat(options.tuning.ringRadius),
                           lineWidth: CGFloat(options.tuning.ringStroke),
                           gap: CGFloat(options.tuning.ringGap))
@@ -698,6 +704,7 @@ enum StatusIconRenderer {
 
     /// `outerRadius` is the outer ring's outer edge, capped at the canvas edge.
     private static func drawRings(in rect: NSRect, percents: [Int], monochrome: Bool,
+                                  trackColor: NSColor,
                                   radius outerRadius: CGFloat, lineWidth: CGFloat, gap: CGFloat) {
         let center = NSPoint(x: rect.midX, y: rect.midY)
         var radius = min(outerRadius, min(rect.width, rect.height) / 2) - lineWidth / 2
@@ -705,11 +712,11 @@ enum StatusIconRenderer {
         for percent in percents {
             let color = monochrome ? NSColor.black : IconLevel(percent: percent).color
 
-            // 10% track behind the ring.
+            // 30% track behind the ring, in the menu bar's foreground.
             let track = NSBezierPath()
             track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360)
             track.lineWidth = lineWidth
-            color.withAlphaComponent(0.1).setStroke()
+            trackColor.withAlphaComponent(0.3).setStroke()
             track.stroke()
 
             // Fill clockwise from 12 o'clock, like the Fitness rings.
