@@ -8,5 +8,19 @@
       "url": "https://github.com/Artzainnn/ClaudeUsageBar/releases/latest/download/ClaudeUsageBar-Installer.dmg",
       "style": "primary"
     }
-  ]
+  ],
+  "message": {
+    "id": "labs-waitlist",
+    "heading": "NEW: .LABS DOMAINS",
+    "title": "My latest project: .labs domains",
+    "body": "I've applied to operate .labs, a new domain extension. You can waitlist your own .labs names today!",
+    "buttons": [
+      {
+        "label": "Get on the Waitlist",
+        "url": "https://claudeusagebar.com/labs",
+        "style": "primary"
+      }
+    ],
+    "notify": false
+  }
 }
