@@ -7,7 +7,7 @@ A lightweight macOS menu bar app that displays your Claude.ai session and weekly
 ## ✨ Features
 
 - 🟢 **Real-time Usage Tracking**: Monitor session (5-hour) and weekly (7-day) usage
-- 🎨 **Color-Coded Menu Bar Icon**: Visual indication of usage levels (green/yellow/red)
+- 🎨 **Color-Coded Menu Bar Icon**: Visual indication of usage levels (green/orange/red)
 - 🔔 **Smart Notifications**: Alerts at 25%, 50%, 75%, and 90% usage thresholds
 - ⚡ **Auto-Refresh**: Updates every 5 minutes automatically
 - ⌨️ **Keyboard Shortcut**: Toggle popup with Cmd+U from anywhere
