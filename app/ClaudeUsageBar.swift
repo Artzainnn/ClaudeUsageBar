@@ -14,34 +14,23 @@ extension Color {
     })
 }
 
-/// Compact choice control with the accent-blue selection of the app's prominent
-/// buttons. Native segmented pickers only tint while their window is key, which
-/// the popover never is, so they read as flat gray.
-struct ChoicePills: View {
-    @Binding var selection: String
-    let options: [(label: String, tag: String)]
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(options, id: \.tag) { option in
-                let selected = selection == option.tag
-                Button(action: { selection = option.tag }) {
-                    Text(option.label)
-                        .font(.caption)
-                        .fontWeight(selected ? .semibold : .regular)
-                        .foregroundColor(selected ? .white : Color.secondaryText)
-                        .frame(minWidth: 64)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(selected ? Color.accentColor : Color.clear))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.15)))
-        .fixedSize()
+/// Small square icon button with a hairline outline, for the popover header.
+struct OutlinedIconButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundColor(Color.secondaryText)
+            .frame(width: 24, height: 22)
+            .padding(.horizontal, 2)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.secondary.opacity(configuration.isPressed ? 0.2 : 0))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(Color.secondary.opacity(0.5), lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6))
     }
 }
 
@@ -169,6 +158,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var updateManager: UpdateManager!
     var eventMonitor: Any?
     var hotKeyRef: EventHotKeyRef?
+    lazy var settingsWindowController = SettingsWindowController(usageManager: usageManager,
+                                                                 statusManager: statusManager)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // NSUserNotification (deprecated but works without permissions for unsigned apps)
@@ -199,11 +190,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Initial guess; SwiftUI's intrinsic size (capped at 600) will drive the actual size.
         popover.contentSize = NSSize(width: 360, height: 320)
         popover.behavior = .transient
-        popover.contentViewController = NSHostingController(rootView: UsageView(
+        let hostingController = NSHostingController(rootView: UsageView(
             usageManager: usageManager,
             statusManager: statusManager,
             updateManager: updateManager
         ))
+        // Publish SwiftUI's size as preferredContentSize so the popover follows it.
+        // Without this the popover stays at the initial contentSize above, and
+        // taller content spills past its edges (off the top of the screen).
+        if #available(macOS 13.0, *) {
+            hostingController.sizingOptions = .preferredContentSize
+        }
+        popover.contentViewController = hostingController
 
         // Appearance preference: "system" (default) tracks the macOS light/dark
         // setting; "dark"/"light" force one (dark was hard-forced in v1.3.2 and
@@ -241,6 +239,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Set up Cmd+U keyboard shortcut
         setupKeyboardShortcut()
+
+        // Accessory apps never show a menu bar, but its key equivalents still
+        // fire while the app is active — this gives the Settings window ⌘W.
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let appMenuItem = NSMenuItem()
+        appMenuItem.submenu = appMenu
+        let mainMenu = NSMenu()
+        mainMenu.addItem(appMenuItem)
+        NSApp.mainMenu = mainMenu
+    }
+
+    @objc func showSettings() {
+        showSettings(tab: nil)
+    }
+
+    func showSettings(tab: SettingsTab?) {
+        closePopover()
+        settingsWindowController.show(tab: tab)
     }
 
     func applyAppearancePreference() {
@@ -386,6 +403,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let toggleItem = NSMenuItem(title: "Toggle Usage (⌘U)", action: #selector(togglePopover), keyEquivalent: "u")
             toggleItem.keyEquivalentModifierMask = .command
             menu.addItem(toggleItem)
+            menu.addItem(NSMenuItem(title: "Settings…", action: #selector(showSettings as () -> Void), keyEquivalent: ","))
             menu.addItem(NSMenuItem.separator())
             menu.addItem(NSMenuItem(title: "Quit ClaudeUsageBar", action: #selector(quitApp), keyEquivalent: "q"))
             statusItem.menu = menu
@@ -1773,17 +1791,377 @@ private struct ContentHeightKey: PreferenceKey {
     }
 }
 
+// MARK: - Settings window
+
+/// One row of a classic preferences pane: a right-aligned label column with the
+/// controls stacked to its right (as in Safari's or Mail's settings).
+private struct SettingsRow<Content: View>: View {
+    let label: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label + ":")
+                .frame(width: 130, alignment: .trailing)
+            VStack(alignment: .leading, spacing: 4) {
+                content
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+}
+
+/// Help text under a settings control.
+private struct SettingsCaption: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundColor(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Shared layout for every settings tab.
+private struct SettingsPane<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            content
+        }
+        .padding(20)
+        .frame(width: 480, alignment: .topLeading)
+    }
+}
+
+struct GeneralSettingsView: View {
+    @ObservedObject var usageManager: UsageManager
+    @AppStorage("reset_time_style") private var resetTimeStyle: String = "countdown"
+
+    var body: some View {
+        SettingsPane {
+            SettingsRow(label: "Startup") {
+                Toggle("Open at login", isOn: Binding(
+                    get: { usageManager.openAtLogin },
+                    set: { newValue in
+                        usageManager.openAtLogin = newValue
+                        usageManager.applyLoginItem(newValue)
+                        usageManager.saveSettings()
+                    }
+                ))
+                SettingsCaption("Launch app automatically when you log in")
+            }
+
+            SettingsRow(label: "Notifications") {
+                Toggle("Usage notifications", isOn: Binding(
+                    get: { usageManager.usageNotificationsEnabled },
+                    set: { newValue in
+                        usageManager.usageNotificationsEnabled = newValue
+                        usageManager.saveSettings()
+                    }
+                ))
+                SettingsCaption("Get alerts at 25%, 50%, 75% and 90% of your usage limit")
+
+                Toggle("Status notifications", isOn: Binding(
+                    get: { usageManager.statusNotificationsEnabled },
+                    set: { newValue in
+                        usageManager.statusNotificationsEnabled = newValue
+                        usageManager.saveSettings()
+                    }
+                ))
+                .padding(.top, 4)
+                SettingsCaption("Get alerts when tracked Claude services have an outage")
+
+                Button("Test Notification") {
+                    usageManager.sendTestNotification()
+                }
+                .padding(.top, 4)
+            }
+
+            SettingsRow(label: "Show reset times as") {
+                Picker("Show reset times as", selection: $resetTimeStyle) {
+                    Text("Time left").tag("countdown")
+                    Text("Date").tag("date")
+                }
+                .pickerStyle(.radioGroup)
+                .labelsHidden()
+            }
+
+            SettingsRow(label: "Keyboard shortcut") {
+                Toggle("Toggle popup with ⌘U", isOn: Binding(
+                    get: { usageManager.shortcutEnabled },
+                    set: { newValue in
+                        usageManager.shortcutEnabled = newValue
+                        usageManager.saveSettings()
+                        (NSApplication.shared.delegate as? AppDelegate)?.setShortcutEnabled(newValue)
+                    }
+                ))
+                SettingsCaption("Works from anywhere. Disable if it conflicts with other apps.")
+
+                if usageManager.shortcutEnabled && !usageManager.isAccessibilityEnabled {
+                    Button("Grant Accessibility Permission") {
+                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                    }
+                    .padding(.top, 4)
+                    SettingsCaption("Accessibility permission may be needed for the shortcut to work in all apps")
+                }
+            }
+
+            SettingsRow(label: "Pace marker") {
+                Toggle("Show pace marker", isOn: Binding(
+                    get: { usageManager.paceMarkerEnabled },
+                    set: { newValue in
+                        usageManager.paceMarkerEnabled = newValue
+                        usageManager.saveSettings()
+                    }
+                ))
+                SettingsCaption("Mark where usage should be by now, based on how far into the reset window you are")
+            }
+        }
+    }
+}
+
+struct StatusAlertsSettingsView: View {
+    @ObservedObject var statusManager: StatusManager
+
+    var body: some View {
+        SettingsPane {
+            SettingsRow(label: "Services to track") {
+                ForEach(statusManager.allComponents) { component in
+                    Toggle(component.name, isOn: Binding(
+                        get: { statusManager.isTracked(component.id) },
+                        set: { _ in statusManager.toggleComponent(component.id) }
+                    ))
+                }
+                SettingsCaption("Only tick the Claude services you use. Status issues with unticked services won't be shown or trigger alerts.")
+                    .padding(.top, 4)
+            }
+        }
+    }
+}
+
+struct AppearanceSettingsView: View {
+    @AppStorage("appearance_mode") private var appearanceMode: String = "system"
+
+    var body: some View {
+        SettingsPane {
+            SettingsRow(label: "Appearance") {
+                Picker("Appearance", selection: $appearanceMode) {
+                    Text("System (match macOS setting)").tag("system")
+                    Text("Dark").tag("dark")
+                    Text("Light").tag("light")
+                }
+                .pickerStyle(.radioGroup)
+                .labelsHidden()
+                .onChange(of: appearanceMode) { _ in
+                    (NSApplication.shared.delegate as? AppDelegate)?.applyAppearancePreference()
+                }
+            }
+        }
+    }
+}
+
+struct SessionCookieSettingsView: View {
+    @ObservedObject var usageManager: UsageManager
+    @State private var cookieInput: String = ""
+    @State private var savedCookiePreview: String?
+
+    private func loadSavedCookiePreview() {
+        if let savedCookie = UserDefaults.standard.string(forKey: "claude_session_cookie"), !savedCookie.isEmpty {
+            savedCookiePreview = String(savedCookie.prefix(20)) + "..."
+        } else {
+            savedCookiePreview = nil
+        }
+    }
+
+    var body: some View {
+        SettingsPane {
+            SettingsRow(label: "How to get it") {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("1. Go to Settings > Usage on claude.ai")
+                    Text("2. Press F12 (or Cmd+Option+I)")
+                    Text("3. Go to the Network tab")
+                    Text("4. Refresh the page, click the 'usage' request")
+                    Text("5. Find 'Cookie' in Request Headers")
+                    Text("6. Copy the full cookie value")
+                    // Hidden "6. " indents the continuation line to the step text.
+                    HStack(spacing: 0) {
+                        Text("6. ").hidden()
+                        Text("(starts with ")
+                            + Text("anthropic-device-id=").font(.system(.caption, design: .monospaced))
+                            + Text("...)")
+                    }
+                }
+                .font(.caption)
+                .foregroundColor(.secondary)
+                Button("View tutorial →") {
+                    NSWorkspace.shared.open(URL(string: "https://github.com/Artzainnn/ClaudeUsageBar/blob/main/setup-guide.png")!)
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+                .padding(.top, 2)
+            }
+
+            SettingsRow(label: "Session cookie") {
+                PasteableTextField(text: $cookieInput, placeholder: "Paste cookie here...")
+                    .frame(height: 80)
+                    // NSTextView has no placeholder, so draw one while the field is
+                    // empty: the saved cookie's start, as a hint that one is stored.
+                    // Being placeholder only, it can't be saved back by mistake.
+                    .overlay(alignment: .topLeading) {
+                        if cookieInput.isEmpty {
+                            Text(savedCookiePreview ?? "Paste cookie here...")
+                                .font(.system(size: 11))
+                                .foregroundColor(Color(nsColor: .placeholderTextColor))
+                                .padding(.leading, 10) // bezel + text inset + line padding
+                                .padding(.top, 5)      // bezel + text inset
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    // The AppKit text view has no baseline SwiftUI can see, so put it
+                    // at the first line (bezel + text inset + ascender) for the label.
+                    .alignmentGuide(.firstTextBaseline) { _ in
+                        2 + 4 + NSFont.systemFont(ofSize: 11).ascender
+                    }
+                HStack(spacing: 8) {
+                    Button("Save Cookie & Fetch") {
+                        NSLog("ClaudeUsage: Save clicked, input length: \(cookieInput.count)")
+                        if cookieInput.isEmpty {
+                            usageManager.errorMessage = "Cookie field is empty!"
+                        } else {
+                            usageManager.saveSessionCookie(cookieInput)
+                            usageManager.fetchUsage()
+                            usageManager.errorMessage = "Cookie saved, fetching..."
+                            cookieInput = ""
+                            loadSavedCookiePreview()
+                        }
+                    }
+
+                    if usageManager.hasFetchedData {
+                        Button("Clear Cookie") {
+                            cookieInput = ""
+                            usageManager.clearSessionCookie()
+                            loadSavedCookiePreview()
+                        }
+                    }
+                }
+                .padding(.top, 4)
+
+                if let message = usageManager.errorMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundColor(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .onAppear(perform: loadSavedCookiePreview)
+    }
+}
+
+/// Order of the Settings window's tabs; raw values are tab indexes.
+enum SettingsTab: Int {
+    case general, sessionCookie, statusAlerts, appearance
+}
+
+/// Toolbar-tab controller that resizes the window to fit each tab, keeping the
+/// top edge in place, like classic Mac preference windows.
+private final class SettingsTabViewController: NSTabViewController {
+    override func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        super.tabView(tabView, didSelect: tabViewItem)
+        fitWindowToSelectedTab(animated: true)
+    }
+
+    // macOS 13+: hosting controllers report SwiftUI size changes (e.g. the
+    // Accessibility button appearing), so the window follows.
+    override func preferredContentSizeDidChange(for viewController: NSViewController) {
+        super.preferredContentSizeDidChange(for: viewController)
+        if viewController === tabView.selectedTabViewItem?.viewController {
+            fitWindowToSelectedTab(animated: true)
+        }
+    }
+
+    func fitWindowToSelectedTab(animated: Bool) {
+        guard let window = view.window,
+              let contentView = window.contentView,
+              let tabContent = tabView.selectedTabViewItem?.view else { return }
+        let target = tabContent.fittingSize
+        let delta = NSSize(width: target.width - contentView.frame.width,
+                           height: target.height - contentView.frame.height)
+        guard delta != .zero else { return }
+        var frame = window.frame
+        frame.size.width += delta.width
+        frame.size.height += delta.height
+        frame.origin.y -= delta.height
+        window.setFrame(frame, display: true, animate: animated && window.isVisible)
+    }
+}
+
+final class SettingsWindowController: NSWindowController {
+    private var hasBeenShown = false
+
+    convenience init(usageManager: UsageManager, statusManager: StatusManager) {
+        let tabs = SettingsTabViewController()
+        tabs.tabStyle = .toolbar
+        // Order must match SettingsTab.
+        tabs.addTabViewItem(Self.tab(GeneralSettingsView(usageManager: usageManager),
+                                     label: "General", symbol: "gearshape"))
+        tabs.addTabViewItem(Self.tab(SessionCookieSettingsView(usageManager: usageManager),
+                                     label: "Session Cookie", symbol: "key"))
+        tabs.addTabViewItem(Self.tab(StatusAlertsSettingsView(statusManager: statusManager),
+                                     label: "Status Alerts", symbol: "exclamationmark.triangle"))
+        tabs.addTabViewItem(Self.tab(AppearanceSettingsView(),
+                                     label: "Appearance", symbol: "paintpalette"))
+
+        let window = NSWindow(contentViewController: tabs)
+        window.styleMask = [.titled, .closable]
+        window.toolbarStyle = .preference
+        window.isReleasedWhenClosed = false
+        self.init(window: window)
+    }
+
+    private static func tab<V: View>(_ view: V, label: String, symbol: String) -> NSTabViewItem {
+        let host = NSHostingController(rootView: view)
+        host.title = label // propagated to the window title for the selected tab
+        if #available(macOS 13.0, *) {
+            host.sizingOptions = .preferredContentSize
+        }
+        let item = NSTabViewItem(viewController: host)
+        item.label = label
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
+        return item
+    }
+
+    /// Shows the window, switching to `tab` if given (otherwise keeps the last one).
+    func show(tab: SettingsTab? = nil) {
+        guard let window = window,
+              let tabs = window.contentViewController as? SettingsTabViewController else { return }
+        if let tab = tab {
+            tabs.selectedTabViewItemIndex = tab.rawValue
+        }
+        tabs.fitWindowToSelectedTab(animated: false)
+        if !hasBeenShown {
+            window.center()
+            hasBeenShown = true
+        }
+        // Accessory apps aren't activated by showing a window; without this the
+        // window opens behind the frontmost app.
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+}
+
 struct UsageView: View {
     @ObservedObject var usageManager: UsageManager
     @ObservedObject var statusManager: StatusManager
     @ObservedObject var updateManager: UpdateManager
-    @State private var sessionCookieInput: String = ""
-    @State private var showingCookieInput: Bool = false
-    @State private var showingSettings: Bool = false
     @State private var showingStatusDetails: Bool = false
     @State private var measuredHeight: CGFloat = 250
     @Environment(\.colorScheme) private var colorScheme
-    @AppStorage("appearance_mode") private var appearanceMode: String = "system"
     @AppStorage("reset_time_style") private var resetTimeStyle: String = "countdown"
     @State private var now = Date()
     private let minuteTicker = Timer.publish(every: 60, on: .main, in: .common).autoconnect()
@@ -1791,56 +2169,62 @@ struct UsageView: View {
     private let maxPopupHeight: CGFloat = 600
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                content
-                    .padding()
-                    .background(
-                        GeometryReader { geo in
-                            Color.clear.preference(key: ContentHeightKey.self, value: geo.size.height)
-                        }
-                    )
-            }
-            .frame(width: 360, height: min(max(measuredHeight, 100), maxPopupHeight))
-            // Dark: light scrim over the native material — between fully native
-            // (too transparent) and the v1.3.2 0.62 scrim (read as "too dark").
-            // TEST VALUE on ClaudeUsageBar only; CodexUsageBar stays fully native.
-            // Light: near-opaque backing, or a dark desktop bleeds through as
-            // murky blue-gray when forced.
-            .background(
-                colorScheme == .dark
-                    ? Color(red: 0.07, green: 0.07, blue: 0.08).opacity(0.3)
-                    : Color.white.opacity(0.85)
-            )
-            .onPreferenceChange(ContentHeightKey.self) { value in
-                guard value > 0 else { return }
-                measuredHeight = value
-            }
-            .onReceive(minuteTicker) { now = $0 }
-            .onAppear {
-                now = Date()
-                if let savedCookie = UserDefaults.standard.string(forKey: "claude_session_cookie") {
-                    sessionCookieInput = String(savedCookie.prefix(20)) + "..."
-                }
-                usageManager.updatePercentages()
-            }
-            .onChange(of: showingSettings) { isOpen in
-                if isOpen {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                        withAnimation(.easeInOut(duration: 0.35)) {
-                            proxy.scrollTo("settings-anchor", anchor: .bottom)
-                        }
+        ScrollView {
+            content
+                .padding()
+                .background(
+                    GeometryReader { geo in
+                        Color.clear.preference(key: ContentHeightKey.self, value: geo.size.height)
                     }
-                }
-            }
+                )
+        }
+        .frame(width: 360, height: min(max(measuredHeight, 100), maxPopupHeight))
+        // Dark: light scrim over the native material — between fully native
+        // (too transparent) and the v1.3.2 0.62 scrim (read as "too dark").
+        // TEST VALUE on ClaudeUsageBar only; CodexUsageBar stays fully native.
+        // Light: near-opaque backing, or a dark desktop bleeds through as
+        // murky blue-gray when forced.
+        .background(
+            colorScheme == .dark
+                ? Color(red: 0.07, green: 0.07, blue: 0.08).opacity(0.3)
+                : Color.white.opacity(0.85)
+        )
+        .onPreferenceChange(ContentHeightKey.self) { value in
+            guard value > 0 else { return }
+            measuredHeight = value
+        }
+        .onReceive(minuteTicker) { now = $0 }
+        .onAppear {
+            now = Date()
+            usageManager.updatePercentages()
         }
     }
 
     var content: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Claude Usage")
-                .font(.headline)
-                .padding(.bottom, 4)
+            HStack(spacing: 10) {
+                Text("Claude Usage")
+                    .font(.headline)
+                Spacer()
+                HStack(spacing: 8) {
+                    Button(action: {
+                        (NSApplication.shared.delegate as? AppDelegate)?.showSettings()
+                    }) {
+                        Image(systemName: "gearshape")
+                    }
+                    .help("Settings")
+                    .accessibilityLabel("Settings")
+                    Button(action: {
+                        NSApplication.shared.terminate(nil)
+                    }) {
+                        Image(systemName: "power")
+                    }
+                    .help("Quit ClaudeUsageBar")
+                    .accessibilityLabel("Quit ClaudeUsageBar")
+                }
+                .buttonStyle(OutlinedIconButtonStyle())
+            }
+            .padding(.bottom, 4)
 
             // Free-form message banner (author-controlled). Takes priority over
             // the version-update banner when both are present.
@@ -1928,10 +2312,17 @@ struct UsageView: View {
 
             // Only show usage if data has been fetched
             if !usageManager.hasFetchedData {
-                Text("👋 Welcome! Set your session cookie below to get started.")
-                    .font(.subheadline)
-                    .foregroundColor(Color.secondaryText)
-                    .padding(.vertical, 8)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("👋 Welcome! Set your session cookie to get started.")
+                        .font(.subheadline)
+                        .foregroundColor(Color.secondaryText)
+                    Button("Set Session Cookie…") {
+                        (NSApplication.shared.delegate as? AppDelegate)?.showSettings(tab: .sessionCookie)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+                .padding(.vertical, 8)
             }
 
             // Session Usage: hidden at 0% and on plans without a 5-hour limit
@@ -2288,80 +2679,6 @@ struct UsageView: View {
             }
             }
 
-            Button(showingCookieInput ? "Hide Cookie" : "Set Session Cookie") {
-                showingCookieInput.toggle()
-            }
-            .buttonStyle(.borderless)
-            .font(.caption)
-
-            if showingCookieInput {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text("How to get your session cookie:")
-                            .font(.caption)
-                            .fontWeight(.semibold)
-                        Spacer()
-                        Button(action: {
-                            NSWorkspace.shared.open(URL(string: "https://github.com/Artzainnn/ClaudeUsageBar/blob/main/setup-guide.png")!)
-                        }) {
-                            Text("View tutorial →")
-                                .font(.caption2)
-                                .foregroundColor(.blue)
-                        }
-                        .buttonStyle(.borderless)
-                    }
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("1. Go to Settings > Usage on claude.ai")
-                        Text("2. Press F12 (or Cmd+Option+I)")
-                        Text("3. Go to Network tab")
-                        Text("4. Refresh page, click 'usage' request")
-                        Text("5. Find 'Cookie' in Request Headers")
-                        Text("6. Copy full cookie value\n   (starts with anthropic-device-id=...)")
-                    }
-                    .font(.caption2)
-                    .foregroundColor(Color.secondaryText)
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Paste full cookie string:")
-                            .font(.caption2)
-                            .foregroundColor(Color.secondaryText)
-                        VStack(spacing: 4) {
-                            PasteableTextField(text: $sessionCookieInput, placeholder: "Paste cookie here...")
-                                .frame(height: 60)
-                                .cornerRadius(4)
-
-                            HStack(spacing: 8) {
-                                Button("Save Cookie & Fetch") {
-                                    NSLog("ClaudeUsage: Save clicked, input length: \(sessionCookieInput.count)")
-                                    if sessionCookieInput.isEmpty {
-                                        usageManager.errorMessage = "Cookie field is empty!"
-                                    } else {
-                                        usageManager.saveSessionCookie(sessionCookieInput)
-                                        usageManager.fetchUsage()
-                                        usageManager.errorMessage = "Cookie saved, fetching..."
-                                    }
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-
-                                if usageManager.hasFetchedData {
-                                    Button("Clear Cookie") {
-                                        sessionCookieInput = ""
-                                        usageManager.clearSessionCookie()
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(8)
-                .background(Color.secondary.opacity(0.1))
-                .cornerRadius(6)
-            }
-
             // Support Section
             Button(action: {
                 NSWorkspace.shared.open(URL(string: "https://donate.stripe.com/3cIcN5b5H7Q8ay8bIDfIs02")!)
@@ -2374,197 +2691,6 @@ struct UsageView: View {
             .buttonStyle(.borderless)
             .font(.caption)
             .foregroundColor(.orange)
-
-            // Settings Section
-            Button(showingSettings ? "Hide Settings" : "Settings") {
-                showingSettings.toggle()
-            }
-            .buttonStyle(.borderless)
-            .font(.caption)
-
-            if showingSettings {
-                VStack(alignment: .leading, spacing: 12) {
-                    Toggle(isOn: Binding(
-                        get: { usageManager.openAtLogin },
-                        set: { newValue in
-                            usageManager.openAtLogin = newValue
-                            usageManager.applyLoginItem(newValue)
-                            usageManager.saveSettings()
-                        }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Open at Login")
-                                .font(.caption)
-                            Text("Launch app automatically when you log in")
-                                .font(.caption2)
-                                .foregroundColor(Color.secondaryText)
-                        }
-                    }
-                    .toggleStyle(.checkbox)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Toggle(isOn: Binding(
-                            get: { usageManager.usageNotificationsEnabled },
-                            set: { newValue in
-                                usageManager.usageNotificationsEnabled = newValue
-                                usageManager.saveSettings()
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Enable Usage Notifications")
-                                    .font(.caption)
-                                Text("Get alerts at 25%, 50%, 75%,\nand 90% of your usage limit")
-                                    .font(.caption2)
-                                    .foregroundColor(Color.secondaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .toggleStyle(.checkbox)
-
-                        Toggle(isOn: Binding(
-                            get: { usageManager.statusNotificationsEnabled },
-                            set: { newValue in
-                                usageManager.statusNotificationsEnabled = newValue
-                                usageManager.saveSettings()
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Enable Status Notifications")
-                                    .font(.caption)
-                                Text("Get alerts when tracked Claude services have an outage")
-                                    .font(.caption2)
-                                    .foregroundColor(Color.secondaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .toggleStyle(.checkbox)
-
-                        Button("Test Notification") {
-                            usageManager.sendTestNotification()
-                        }
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Reset times")
-                            .font(.caption)
-                        ChoicePills(selection: $resetTimeStyle,
-                                    options: [("Time left", "countdown"), ("Date", "date")])
-                        Text("Show reset times as time left or as a date")
-                            .font(.caption2)
-                            .foregroundColor(Color.secondaryText)
-                    }
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Toggle(isOn: Binding(
-                            get: { usageManager.shortcutEnabled },
-                            set: { newValue in
-                                usageManager.shortcutEnabled = newValue
-                                usageManager.saveSettings()
-                                if let appDelegate = NSApplication.shared.delegate as? AppDelegate {
-                                    appDelegate.setShortcutEnabled(newValue)
-                                }
-                            }
-                        )) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Keyboard Shortcut (⌘U)")
-                                    .font(.caption)
-                                Text("Toggle popup from anywhere.\nDisable if it conflicts with other apps.")
-                                    .font(.caption2)
-                                    .foregroundColor(Color.secondaryText)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .toggleStyle(.switch)
-
-                        if usageManager.shortcutEnabled && !usageManager.isAccessibilityEnabled {
-                            Button("Grant Accessibility Permission") {
-                                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-
-                            Text("Accessibility permission may be needed\nfor the shortcut to work in all apps")
-                                .font(.caption2)
-                                .foregroundColor(Color.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-
-                    Divider()
-
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Status alerts: services to track")
-                            .font(.caption)
-                            .fontWeight(.semibold)
-                        Text("Only tick the Claude services you use. Status issues with unticked services won't be shown or trigger alerts.")
-                            .font(.caption2)
-                            .foregroundColor(Color.secondaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                        ForEach(statusManager.allComponents) { component in
-                            Toggle(isOn: Binding(
-                                get: { statusManager.isTracked(component.id) },
-                                set: { _ in statusManager.toggleComponent(component.id) }
-                            )) {
-                                Text(component.name)
-                                    .font(.caption2)
-                            }
-                            .toggleStyle(.checkbox)
-                        }
-                    }
-
-                    Divider()
-
-                    Toggle(isOn: Binding(
-                        get: { usageManager.paceMarkerEnabled },
-                        set: { newValue in
-                            usageManager.paceMarkerEnabled = newValue
-                            usageManager.saveSettings()
-                        }
-                    )) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Show Pace Marker")
-                                .font(.caption)
-                            Text("Mark where usage should be by now, based on how far into the reset window you are")
-                                .font(.caption2)
-                                .foregroundColor(Color.secondaryText)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .toggleStyle(.checkbox)
-
-                    Divider()
-
-                    // Appearance sits last on purpose: opening Settings auto-scrolls
-                    // to the anchor below, so this lands in view.
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Appearance")
-                            .font(.caption)
-                        ChoicePills(selection: $appearanceMode,
-                                    options: [("System", "system"), ("Dark", "dark"), ("Light", "light")])
-                        .onChange(of: appearanceMode) { _ in
-                            (NSApplication.shared.delegate as? AppDelegate)?.applyAppearancePreference()
-                        }
-                        Text("Match macOS, or keep the classic dark look")
-                            .font(.caption2)
-                            .foregroundColor(Color.secondaryText)
-                    }
-
-                }
-                .padding(8)
-                .background(Color.secondary.opacity(0.1))
-                .cornerRadius(6)
-
-                // Anchor for scroll-to-bottom when Settings opens
-                Color.clear
-                    .frame(height: 1)
-                    .id("settings-anchor")
-            }
         }
     }
 
