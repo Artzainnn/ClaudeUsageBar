@@ -952,6 +952,13 @@ class UsageManager: ObservableObject {
 
             let iso8601Formatter = ISO8601DateFormatter()
             iso8601Formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            // claude.ai sends resets_at both with and without fractional seconds
+            // (e.g. "2026-12-20T20:20:00+00:00"); accept either.
+            let iso8601NoFracFormatter = ISO8601DateFormatter()
+            iso8601NoFracFormatter.formatOptions = [.withInternetDateTime]
+            let parseResetDate: (String) -> Date? = {
+                iso8601Formatter.date(from: $0) ?? iso8601NoFracFormatter.date(from: $0)
+            }
 
             // Parse the actual claude.ai response format
             if let fiveHour = json["five_hour"] as? [String: Any] {
@@ -962,7 +969,7 @@ class UsageManager: ObservableObject {
                 }
                 if let resetsAtString = fiveHour["resets_at"] as? String {
                     NSLog("🕐 Session resets_at string: \(resetsAtString)")
-                    if let resetsAt = iso8601Formatter.date(from: resetsAtString) {
+                    if let resetsAt = parseResetDate(resetsAtString) {
                         sessionResetsAt = resetsAt
                         NSLog("✅ Parsed session reset time: \(resetsAt)")
                     } else {
@@ -998,7 +1005,7 @@ class UsageManager: ObservableObject {
                 }
                 if let resetsAtString = sevenDay["resets_at"] as? String {
                     NSLog("🕐 Weekly resets_at string: \(resetsAtString)")
-                    if let resetsAt = iso8601Formatter.date(from: resetsAtString) {
+                    if let resetsAt = parseResetDate(resetsAtString) {
                         weeklyResetsAt = resetsAt
                         NSLog("✅ Parsed weekly reset time: \(resetsAt)")
                     } else {
@@ -1016,7 +1023,7 @@ class UsageManager: ObservableObject {
                 }
                 if let resetsAtString = sevenDaySonnet["resets_at"] as? String {
                     NSLog("🕐 Weekly Sonnet resets_at string: \(resetsAtString)")
-                    if let resetsAt = iso8601Formatter.date(from: resetsAtString) {
+                    if let resetsAt = parseResetDate(resetsAtString) {
                         weeklySonnetResetsAt = resetsAt
                         NSLog("✅ Parsed weekly Sonnet reset time: \(resetsAt)")
                     } else {
@@ -1049,7 +1056,7 @@ class UsageManager: ObservableObject {
                     weeklyFableLimit = 100
                     if let resetsAtString = fable["resets_at"] as? String {
                         NSLog("🕐 Weekly Fable resets_at string: \(resetsAtString)")
-                        if let resetsAt = iso8601Formatter.date(from: resetsAtString) {
+                        if let resetsAt = parseResetDate(resetsAtString) {
                             weeklyFableResetsAt = resetsAt
                             NSLog("✅ Parsed weekly Fable reset time: \(resetsAt)")
                         } else {
