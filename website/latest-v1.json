@@ -1,7 +1,7 @@
 {
-  "version": "1.3.6",
-  "title": "5-hour session hidden when you don't have one",
-  "description": "If your plan has no 5-hour limit, or you haven't used it yet, the app now hides it. Without one, the menu bar and alerts follow your weekly limit.",
+  "version": "1.3.7",
+  "title": "Reset times are back",
+  "description": "Claude changed how it sends reset times, so the app showed \"Resets now\" or no reset time at all, and pace markers disappeared. Reset times and pace markers are right again.",
   "buttons": [
     {
       "label": "Download latest",

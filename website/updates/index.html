@@ -225,7 +225,32 @@
   <h1>ClaudeUsageBar updates</h1>
   <p class="sub">Every release, with the message shown in the app and what changed. The app tells you when a new version is out, and the latest version is always one click away.</p>
   <div class="updates">
-    <details class="update" id="v1.3.6" open>
+    <details class="update" id="v1.3.7" open>
+      <summary>
+        <span class="update-version">v1.3.7</span>
+        <span class="update-title">Reset times are back</span>
+        <span class="update-date">Dec 22, 2026</span>
+        <svg class="update-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>
+      </summary>
+      <div class="update-body">
+      <div class="update-message">
+        <div class="update-label">In-app update message</div>
+        <div class="update-message-title">Reset times are back</div>
+        <div class="update-message-body">Claude changed how it sends reset times, so the app showed &quot;Resets now&quot; or no reset time at all, and pace markers disappeared. Reset times and pace markers are right again.</div>
+      </div>
+      <div class="update-changes">
+        <div class="update-label">What changed</div>
+        <ul>
+          <li>Claude now sends reset times without fractions of a second (like 08:00:00), which the app couldn&#x27;t read. It now reads both formats.</li>
+          <li>Fixes the 5-hour, weekly, Sonnet and Fable reset times, which showed &quot;Resets now&quot;, a past date, or nothing at all.</li>
+          <li>Pace markers show again, since they rely on the reset time.</li>
+          <li>If a reset time is ever missing, the app no longer keeps showing an old date.</li>
+        </ul>
+      </div>
+      <a class="update-link" href="https://github.com/Artzainnn/ClaudeUsageBar/releases/tag/v1.3.7" target="_blank" rel="noopener">Release on GitHub →</a>
+      </div>
+    </details>
+    <details class="update" id="v1.3.6">
       <summary>
         <span class="update-version">v1.3.6</span>
         <span class="update-title">5-hour session hidden when you don&#x27;t have one</span>

@@ -952,6 +952,12 @@ class UsageManager: ObservableObject {
 
             let iso8601Formatter = ISO8601DateFormatter()
             iso8601Formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            // The API drops the fraction when it is zero ("2026-12-27T08:00:00+00:00"),
+            // which the fractional formatter rejects. Accept both forms.
+            let iso8601NoFraction = ISO8601DateFormatter()
+            func parseDate(_ s: String) -> Date? {
+                iso8601Formatter.date(from: s) ?? iso8601NoFraction.date(from: s)
+            }
 
             // Parse the actual claude.ai response format
             if let fiveHour = json["five_hour"] as? [String: Any] {
@@ -962,12 +968,15 @@ class UsageManager: ObservableObject {
                 }
                 if let resetsAtString = fiveHour["resets_at"] as? String {
                     NSLog("🕐 Session resets_at string: \(resetsAtString)")
-                    if let resetsAt = iso8601Formatter.date(from: resetsAtString) {
+                    if let resetsAt = parseDate(resetsAtString) {
                         sessionResetsAt = resetsAt
                         NSLog("✅ Parsed session reset time: \(resetsAt)")
                     } else {
+                        sessionResetsAt = nil
                         NSLog("❌ Failed to parse session reset time")
                     }
+                } else {
+                    sessionResetsAt = nil   // never keep a past window's date
                 }
             } else {
                 // No 5-hour limit on this plan. Re-checked on every fetch, so the
@@ -998,12 +1007,15 @@ class UsageManager: ObservableObject {
                 }
                 if let resetsAtString = sevenDay["resets_at"] as? String {
                     NSLog("🕐 Weekly resets_at string: \(resetsAtString)")
-                    if let resetsAt = iso8601Formatter.date(from: resetsAtString) {
+                    if let resetsAt = parseDate(resetsAtString) {
                         weeklyResetsAt = resetsAt
                         NSLog("✅ Parsed weekly reset time: \(resetsAt)")
                     } else {
+                        weeklyResetsAt = nil
                         NSLog("❌ Failed to parse weekly reset time")
                     }
+                } else {
+                    weeklyResetsAt = nil   // never keep a past window's date
                 }
             }
 
@@ -1016,12 +1028,15 @@ class UsageManager: ObservableObject {
                 }
                 if let resetsAtString = sevenDaySonnet["resets_at"] as? String {
                     NSLog("🕐 Weekly Sonnet resets_at string: \(resetsAtString)")
-                    if let resetsAt = iso8601Formatter.date(from: resetsAtString) {
+                    if let resetsAt = parseDate(resetsAtString) {
                         weeklySonnetResetsAt = resetsAt
                         NSLog("✅ Parsed weekly Sonnet reset time: \(resetsAt)")
                     } else {
+                        weeklySonnetResetsAt = nil
                         NSLog("❌ Failed to parse weekly Sonnet reset time")
                     }
+                } else {
+                    weeklySonnetResetsAt = nil   // never keep a past window's date
                 }
             } else {
                 hasWeeklySonnet = false
@@ -1049,12 +1064,15 @@ class UsageManager: ObservableObject {
                     weeklyFableLimit = 100
                     if let resetsAtString = fable["resets_at"] as? String {
                         NSLog("🕐 Weekly Fable resets_at string: \(resetsAtString)")
-                        if let resetsAt = iso8601Formatter.date(from: resetsAtString) {
+                        if let resetsAt = parseDate(resetsAtString) {
                             weeklyFableResetsAt = resetsAt
                             NSLog("✅ Parsed weekly Fable reset time: \(resetsAt)")
                         } else {
+                            weeklyFableResetsAt = nil
                             NSLog("❌ Failed to parse weekly Fable reset time")
                         }
+                    } else {
+                        weeklyFableResetsAt = nil   // never keep a past window's date
                     }
                 }
             }
