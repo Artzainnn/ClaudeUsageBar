@@ -60,6 +60,12 @@ chmod +x build.sh
 
 The built app will be in `build/ClaudeUsageBar.app`.
 
+Without the maintainer's Developer ID certificate, set your own signing identity, or use `-` for ad-hoc signing (local use only):
+```bash
+DEVELOPER_ID="Apple Development: Your Name (TEAMID)" ./build.sh
+DEVELOPER_ID=- ./build.sh
+```
+
 ## 🔧 First-Time Setup
 
 When you first launch ClaudeUsageBar, you'll see a welcome message. Follow these steps:
