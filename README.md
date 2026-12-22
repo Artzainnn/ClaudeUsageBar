@@ -76,6 +76,12 @@ chmod +x build.sh
 ./build.sh
 ```
 
+`build.sh` signs with the maintainer's Developer ID by default. If you don't have that certificate, pass your own identity or sign ad-hoc for local use:
+```bash
+DEVELOPER_ID="Apple Development: Your Name (TEAMID)" ./build.sh
+DEVELOPER_ID=- ./build.sh   # ad-hoc, runs on this Mac only
+```
+
 **Create DMG installer:**
 ```bash
 ./create_dmg.sh

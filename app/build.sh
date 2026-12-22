@@ -72,9 +72,11 @@ dot_clean "$APP_PATH" 2>/dev/null
 
 # Sign with Developer ID certificate. NEVER silently fall back to ad-hoc — that
 # fails notarization later. If real signing fails, error out loudly.
-DEVELOPER_ID="Developer ID Application: Linkko Technology Pte Ltd (Q467HQ5432)"
+# Override with e.g. `DEVELOPER_ID="Apple Development: Name (TEAMID)" ./build.sh`,
+# or `DEVELOPER_ID=- ./build.sh` for ad-hoc signing (local use only).
+DEVELOPER_ID="${DEVELOPER_ID:-Developer ID Application: Linkko Technology Pte Ltd (Q467HQ5432)}"
 if codesign --force --deep --options runtime --sign "$DEVELOPER_ID" "$APP_PATH"; then
-    echo "✅ App signed with Developer ID"
+    echo "✅ App signed with: $DEVELOPER_ID"
     if codesign --verify --verbose=2 "$APP_PATH" 2>&1 | grep -q "valid on disk"; then
         echo "✅ Signature verified"
     else
@@ -82,7 +84,7 @@ if codesign --force --deep --options runtime --sign "$DEVELOPER_ID" "$APP_PATH";
         exit 1
     fi
 else
-    echo "❌ Developer ID signing failed. NOT falling back to ad-hoc (would break notarization)." >&2
+    echo "❌ Signing with \"$DEVELOPER_ID\" failed. NOT falling back to ad-hoc (would break notarization)." >&2
     echo "   Fix the cause above (often: stale xattrs / ._files / cert not in keychain) and re-run." >&2
     exit 1
 fi
