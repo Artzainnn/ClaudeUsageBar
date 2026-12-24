@@ -91,8 +91,8 @@ Access settings by clicking the gear icon in the popup:
 
 ### Keyboard Shortcut (Cmd+U)
 - Toggle popup from anywhere on your Mac
-- Requires Accessibility permission
-- Click "Enable Keyboard Shortcut" to grant permission
+- No Accessibility permission needed
+- Turn it on or off in Settings
 
 ### Launch at Login
 - Start ClaudeUsageBar automatically when you log in
@@ -149,9 +149,8 @@ rm -rf build
 - Check macOS Focus mode isn't blocking them
 
 ### Cmd+U shortcut not working
-- Click "Enable Keyboard Shortcut" in Settings
-- Grant Accessibility permission in System Settings
-- Restart the app after granting permission
+- Make sure "Keyboard Shortcut (⌘U)" is turned on in Settings
+- Check that another app isn't using the same shortcut
 
 ### Usage not updating
 - App auto-refreshes every 5 minutes
